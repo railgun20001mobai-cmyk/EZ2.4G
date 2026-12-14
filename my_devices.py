@@ -1440,15 +1440,16 @@ gdi32.CreateCompatibleBitmap.restype = wt.HBITMAP
 COLORREF = lambda r, g, b: (r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16)
 
 
-# 电量配色：充电=蓝色，其余按电量高低绿/橙/红
-CHARGING_COLOR = (59, 130, 246)      # 充电中
+# 电量配色：电量健康=蓝色，充电中=绿色，其余按电量高低橙/红
+HEALTHY_COLOR = (59, 130, 246)       # 电量健康（≥60%）：蓝色
+CHARGING_COLOR = (34, 197, 94)       # 充电中：绿色
 
 
 def _level_color(level: Optional[int]) -> tuple[int, int, int]:
     if level is None:
         return (120, 128, 140)
     if level >= 60:
-        return (34, 197, 94)
+        return HEALTHY_COLOR
     if level >= 30:
         return (245, 158, 11)
     return (239, 68, 68)
@@ -1522,7 +1523,7 @@ def make_battery_icon(level: Optional[int], light: bool,
                       int(cx + radius), int(cy + radius))
         if level is not None:
             if charging:
-                r, g, b = CHARGING_COLOR       # 充电：弧线蓝色
+                r, g, b = CHARGING_COLOR       # 充电：弧线绿色
             else:
                 r, g, b = _level_color(level)
             pen_arc = _ring_pen((r, g, b), thick)
@@ -3518,7 +3519,7 @@ class AddDeviceWindow:
                        fill="#A0A3A8", font=self._f(9))
         if self.level is not None:
             cv.create_text(24, 122, text=f"当前电量 {self.level}%",
-                           anchor="w", fill="#22C55E",
+                           anchor="w", fill="#3B82F6",
                            font=self._f(10, True))
         cv.create_text(24, 152, text="添加设备后，双击设备名可以改名",
                        anchor="w", fill="#787B80", font=self._f(8))
@@ -3867,11 +3868,13 @@ class Panel:
                 base = self._mix(base, col, alpha * (1 - d * d) ** 1.5)
         return base
 
-    def _level_rgb(self, lv):
+    def _level_rgb(self, lv, charging=False):
         if lv is None:
             return (109, 127, 150)
+        if charging:
+            return (74, 200, 140)
         if lv >= 60:
-            return (61, 220, 151)
+            return (86, 166, 255)
         if lv >= 30:
             return self.LW_CHAMP
         return (248, 113, 113)
@@ -4059,7 +4062,8 @@ class Panel:
         if lv is not None and lv > 0:
             w = int((bx2 - bx1) * lv / 100)
             draw_round_rect(cv, bx1, by, bx1 + max(8, w), by + 8, 4,
-                            fill=_rgb(self._level_rgb(lv)), outline="")
+                            fill=_rgb(self._level_rgb(
+                                lv, r.status == "charging")), outline="")
         status = STATUS_TEXT.get(r.status, "")
         if r.ok and status and r.status != "unknown":
             cv.create_text(x1 + 22, y2 - 42, text=status, anchor="w",
@@ -4321,7 +4325,8 @@ class Panel:
         if lv is not None and lv > 0:
             w = int((bx2 - bx1) * lv / 100)
             draw_round_rect(cv, bx1, by, bx1 + max(6, w), by + 6, 3,
-                            fill=_rgb(self._level_rgb(lv)), outline="")
+                            fill=_rgb(self._level_rgb(
+                                lv, r.status == "charging")), outline="")
 
     def _empty_card(self, x1, y1, x2, y2):
         """没有任何 2.4G 接收器时的占位卡：只有提示和空电量槽?"""
@@ -4721,8 +4726,12 @@ class Tray:
         name = (r.name if r and r.name else
                 (DEVICES[0].name if key == "mouse" else DEVICES[1].name))
         stamp = time.strftime("%H:%M", time.localtime(r.ts)) if r else "--:--"
-        tip = (f"2.4G · {name}：{r.level}%（{stamp}）" if (r and r.ok)
-               else f"2.4G · {name}：未连接（{stamp}）")
+        if r and r.ok:
+            state = ("充电中" if r.status == "charging"
+                     else f"{r.level}%")
+            tip = f"2.4G · {name}：{state}（{stamp}）"
+        else:
+            tip = f"2.4G · {name}：未连接（{stamp}）"
         nid.szTip = tip[:127]
 
     def refresh_icons(self):
@@ -4834,7 +4843,8 @@ class TrayApp:
         self._add_win = None
         self._last_poll = 0.0
         self._hotplug_requested = False
-        self.watch_new = load_config().get("watch_new", True) is not False
+        # 默认不监听新设备：没有配置项（首次运行）时按关闭处理
+        self.watch_new = bool(load_config().get("watch_new", False))
 
     # -- 数据 --------------------------------------------------------------
     def snapshot(self) -> dict[str, Reading]:
